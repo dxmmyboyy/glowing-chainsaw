@@ -1,0 +1,53 @@
+name: Build APK
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unzip project
+        run: |
+          unzip -o -q ChessHint.zip
+          ls ChessHint
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Download Stockfish for Android
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir sf && cd sf
+          for tag in "" sf_17.1 sf_17 sf_16.1; do
+            gh release download $tag --repo official-stockfish/Stockfish --pattern 'stockfish-android-armv8.tar' --clobber && break
+          done
+          tar xf stockfish-android-armv8.tar
+          BIN=$(find . -type f -name 'stockfish-android-armv8*' ! -name '*.tar' | head -n 1)
+          echo "Stockfish: $BIN"
+          mkdir -p ../ChessHint/app/src/main/jniLibs/arm64-v8a
+          cp "$BIN" ../ChessHint/app/src/main/jniLibs/arm64-v8a/libstockfish.so
+
+      - name: Build
+        run: gradle -p ChessHint assembleDebug --no-daemon
+
+      - name: Publish APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp ChessHint/app/build/outputs/apk/debug/app-debug.apk ChessHint.apk
+          gh release delete apk -y --cleanup-tag || true
+          gh release create apk ChessHint.apk --title "ChessHint APK" --notes "Build ${{ github.run_number }}"
